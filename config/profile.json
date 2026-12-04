@@ -12,17 +12,30 @@
   "vt1_hr_bpm": 130,
   "vt2_hr_bpm": 155,
   "run_hr_zones_bpm": {
-    "Z1 recovery": "<105",
-    "Z2 main aerobic": "105-130",
-    "Z3 aerobic/tempo": "130-145",
-    "Z4 threshold": "145-155",
+    "Z1 recovery": "<120",
+    "Z2 main aerobic": "120-130",
+    "Z3 aerobic/tempo": "131-142",
+    "Z4 threshold": "143-155",
     "Z5 high intensity": ">155"
   },
-  "ftp_watts": 200,
+  "bike_hr_zones_bpm": {
+    "Z1 recovery": "<110",
+    "Z2 main aerobic": "110-122",
+    "Z3 aerobic/tempo": "123-135",
+    "Z4 threshold": "136-150",
+    "Z5 high intensity": ">150"
+  },
+  "max_hr_bpm": 178,
+  "run_threshold_pace_min_per_km": "5:37",
+  "bike_lthr_bpm": 150,
+  "ftp_watts": 205,
   "weekly_training_hours_target": 9,
   "notes": [
-    "HR zones and VT1/VT2 come from a gas-analyser (lab) running test done about a year ago; the lab called them provisional.",
-    "The zones are for running. Cycling HR at the same effort usually runs 5-10 bpm lower, so treat bike HR caps as slightly conservative.",
+    "Updated 2026-12-04. Baseline is the lab gas-analyser running test of 15.04.2026 (VT1 123, VT2 150), adjusted for progress using Garmin race and training data through November 2026.",
+    "Run: VT1 ~130 (steady 60-70 min runs at 127-130 bpm with <5% HR drift), VT2/LTHR ~155 (Sep sprint tri run, Oct all-out hour). Max HR 178.",
+    "Bike zones are separate and use LTHR ~150 (indoor threshold intervals) and VT1 ~122; FTP ~205 W (best 5 min 247 W).",
+    "Swim: use pace and effort; wrist HR in water is unreliable.",
+    "Run VT1 and bike VT1 are field estimates until the next lab test.",
     "Do not recommend hard training when illness, unusual symptoms, or poor recovery are reported."
   ],
   "air_quality": {
