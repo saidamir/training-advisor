@@ -83,6 +83,22 @@ def intervals_get(path: str, params: dict[str, Any] | None = None) -> Any:
     return response.json()
 
 
+def intervals_put_activity(activity_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+    """Update one activity and return it as stored.
+
+    intervals.icu has answered 500 to an update it had in fact saved, so the result is read back
+    rather than trusting the status code.
+    """
+    auth = ("API_KEY", require_env("INTERVALS_API_KEY"))
+    url = f"{INTERVALS_BASE}/activity/{activity_id}"
+    response = requests.put(url, json=fields, auth=auth, timeout=45)
+    if response.status_code >= 400 and response.status_code < 500:
+        response.raise_for_status()
+    stored = requests.get(url, auth=auth, timeout=45)
+    stored.raise_for_status()
+    return stored.json()
+
+
 def load_profile() -> dict[str, Any]:
     return json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
 
@@ -128,6 +144,63 @@ MMA_NAME = re.compile(r"martial|\bmma\b|grappling|bjj|jiu|wrestl|boxing|kickbox|
 ENDURANCE_TYPES = {"Ride", "VirtualRide", "Run", "VirtualRun", "TrailRun", "Swim", "OpenWaterSwim", "Walk", "Hike"}
 
 
+ESTIMATED_LOAD_NOTE = "Load estimated"
+# Median MMA load per minute over the athlete's sessions with heart rate (Aug-Dec 2026),
+# used only when too few recent sessions are available to compute it.
+DEFAULT_MMA_LOAD_PER_MIN = 0.44
+
+
+def hr_missing(activity: dict[str, Any]) -> bool:
+    return activity.get("average_heartrate") is None or (activity.get("max_heartrate") or 0) < 100
+
+
+def estimate_missing_mma_loads(activities: list[dict[str, Any]], today: date) -> list[str]:
+    """Give MMA sessions recorded without heart rate an estimated load in intervals.icu.
+
+    Estimate = median load per minute of the athlete's MMA sessions that do have heart rate, times
+    the session's duration. The activity's description is tagged, so it is done once and never
+    overrides a load the athlete set by hand. Returns a line per activity updated.
+    """
+    def pending(a: dict[str, Any]) -> bool:
+        return (
+            bool(MMA_NAME.search(str(a.get("name") or "")))
+            and (a.get("moving_time") or 0) >= 40 * 60
+            and hr_missing(a)
+            and not a.get("icu_training_load")
+            and ESTIMATED_LOAD_NOTE not in str(a.get("description") or "")
+        )
+
+    todo = [a for a in activities if pending(a)]
+    if not todo:
+        return []
+    history = intervals_get(
+        "activities", {"oldest": (today - timedelta(days=120)).isoformat(), "newest": today.isoformat()}
+    )
+    rates = sorted(
+        a["icu_training_load"] / (a["moving_time"] / 60)
+        for a in history
+        if MMA_NAME.search(str(a.get("name") or "")) and a.get("icu_training_load")
+        and a.get("moving_time") and not hr_missing(a)
+    )
+    rate = rates[len(rates) // 2] if len(rates) >= 3 else DEFAULT_MMA_LOAD_PER_MIN
+    done = []
+    for a in todo:
+        minutes = a["moving_time"] / 60
+        load = round(rate * minutes)
+        note = (
+            f"{ESTIMATED_LOAD_NOTE} by the training advisor: no heart rate recorded, so "
+            f"{rate:.2f} load/min (median of past MMA sessions) x {minutes:.0f} min."
+        )
+        description = "\n".join(p for p in (a.get("description"), note) if p)
+        stored = intervals_put_activity(a["id"], {"icu_training_load": load, "description": description})
+        if stored.get("icu_training_load") == load:
+            a.update(icu_training_load=load, description=description)
+            done.append(f"{a.get('start_date_local', '')[:10]} {a.get('name')}: load {load}")
+        else:
+            print(f"Load estimate for {a['id']} did not stick (stored {stored.get('icu_training_load')})", file=sys.stderr)
+    return done
+
+
 def annotate_activity(activity: dict[str, Any]) -> dict[str, Any] | None:
     """Fix what Garmin -> intervals.icu gets wrong, and flag data the load can't be trusted on.
 
@@ -144,7 +217,9 @@ def annotate_activity(activity: dict[str, Any]) -> dict[str, Any] | None:
     if is_mma:
         activity["type"] = "MMA (mixed martial arts; recorded by Garmin as %s)" % activity.get("type")
     issues = []
-    if minutes >= 40 and (avg_hr is None or (max_hr or 0) < 100) and (is_mma or activity.get("type") not in ENDURANCE_TYPES):
+    if ESTIMATED_LOAD_NOTE in str(activity.get("description") or ""):
+        issues.append("no heart rate recorded; its load is an estimate (see the description), not measured")
+    elif minutes >= 40 and hr_missing(activity) and (is_mma or activity.get("type") not in ENDURANCE_TYPES):
         issues.append("heart rate barely recorded, so the load is far too low; treat it as a full session")
     if minutes >= 40 and not issues and avg_hr and not activity.get("icu_training_load"):
         issues.append("intervals.icu computed no load although heart rate was recorded; estimate it from the HR")
@@ -169,7 +244,7 @@ def compact_data(data: dict[str, Any]) -> dict[str, Any]:
         "id", "start_date_local", "name", "type", "icu_training_load",
         "icu_intensity", "moving_time", "distance", "average_heartrate",
         "max_heartrate", "average_watts", "icu_ftp", "icu_efficiency",
-        "icu_power", "icu_hr_zone_times", "icu_zone_times", "data_issue",
+        "icu_power", "icu_hr_zone_times", "icu_zone_times", "data_issue", "description",
     )
     wellness_fields = (
         "id", "date", "weight", "restingHR", "hrv", "hrvSDNN",
@@ -836,6 +911,12 @@ def main() -> None:
         ]
     data = fetch_training_data()
     warnings: list[str] = []
+    try:
+        estimated = estimate_missing_mma_loads(data["activities_last_28_days"] or [], date.fromisoformat(data["generated_on"]))
+        if estimated:
+            print("Estimated MMA loads: " + "; ".join(estimated), file=sys.stderr)
+    except requests.RequestException as exc:  # an estimate is a nice-to-have; the report must still go out
+        print(f"Could not write MMA load estimates: {exc}", file=sys.stderr)
     data["garmin"] = {}
     try:
         today = date.fromisoformat(data["generated_on"])
