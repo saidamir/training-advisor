@@ -124,9 +124,40 @@ def fetch_training_data() -> dict[str, Any]:
     }
 
 
+MMA_NAME = re.compile(r"martial|\bmma\b|grappling|bjj|jiu|wrestl|boxing|kickbox|sparring", re.IGNORECASE)
+ENDURANCE_TYPES = {"Ride", "VirtualRide", "Run", "VirtualRun", "TrailRun", "Swim", "OpenWaterSwim", "Walk", "Hike"}
+
+
+def annotate_activity(activity: dict[str, Any]) -> dict[str, Any] | None:
+    """Fix what Garmin -> intervals.icu gets wrong, and flag data the load can't be trusted on.
+
+    Garmin's "Mixed Martial Arts" profile arrives typed as Walk (or Workout/Other); sessions where
+    the wrist sensor lost the pulse have almost no load; a watch left running inflates duration.
+    Returns None for empty placeholder entries (no type, no duration).
+    """
+    if not activity.get("type") and not activity.get("moving_time"):
+        return None
+    activity = dict(activity)
+    minutes = (activity.get("moving_time") or 0) / 60
+    avg_hr, max_hr = activity.get("average_heartrate"), activity.get("max_heartrate")
+    is_mma = bool(MMA_NAME.search(str(activity.get("name") or "")))
+    if is_mma:
+        activity["type"] = "MMA (mixed martial arts; recorded by Garmin as %s)" % activity.get("type")
+    issues = []
+    if minutes >= 40 and (avg_hr is None or (max_hr or 0) < 100) and (is_mma or activity.get("type") not in ENDURANCE_TYPES):
+        issues.append("heart rate barely recorded, so the load is far too low; treat it as a full session")
+    if minutes >= 40 and not issues and avg_hr and not activity.get("icu_training_load"):
+        issues.append("intervals.icu computed no load although heart rate was recorded; estimate it from the HR")
+    if minutes >= 150 and avg_hr is not None and avg_hr < 85 and (is_mma or activity.get("type") not in ENDURANCE_TYPES):
+        issues.append("very long with a resting-level heart rate: the watch was probably left running")
+    if issues:
+        activity["data_issue"] = "; ".join(issues)
+    return activity
+
+
 def compact_data(data: dict[str, Any]) -> dict[str, Any]:
     """Keep the prompt compact while preserving common training and recovery fields."""
-    activities = data.get("activities_last_28_days") or []
+    activities = [a for a in map(annotate_activity, data.get("activities_last_28_days") or []) if a]
     cutoff = (date.fromisoformat(data["generated_on"]) - timedelta(days=14)).isoformat()
     wellness = [
         row for row in data.get("wellness_history") or []
@@ -138,7 +169,7 @@ def compact_data(data: dict[str, Any]) -> dict[str, Any]:
         "id", "start_date_local", "name", "type", "icu_training_load",
         "icu_intensity", "moving_time", "distance", "average_heartrate",
         "max_heartrate", "average_watts", "icu_ftp", "icu_efficiency",
-        "icu_power", "icu_hr_zone_times", "icu_zone_times",
+        "icu_power", "icu_hr_zone_times", "icu_zone_times", "data_issue",
     )
     wellness_fields = (
         "id", "date", "weight", "restingHR", "hrv", "hrvSDNN",
@@ -708,6 +739,10 @@ def generate_report(
         "highest charge) and stress (daily average, lower is better) are Garmin-only. garmin_extras.hrv_status is "
         "Garmin's own HRV verdict against the athlete's baseline (BALANCED, UNBALANCED, LOW): weigh it with the "
         "7/30-day comparison. garmin_extras.vo2max is Garmin's current VO2max estimate per sport. "
+        "MMA sessions (type starting with MMA) are hard mixed sessions: count them as training stress, usually "
+        "a quality or at least moderate day, not as easy walking, and avoid stacking a hard session on the day "
+        "after one. An activity's data_issue means its recorded load can't be trusted: say so briefly, and "
+        "account for the real session when judging the week and fatigue. "
         "Use the numbers in Why and Caution where they matter; a missing or stale metric (latest_date not today) "
         "should be called out there, not guessed. A metric with latest null has never been reported (the watch "
         "doesn't sync it), so don't mention it at all. A legend explaining the metrics is appended after your "
