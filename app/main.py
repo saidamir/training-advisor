@@ -192,7 +192,10 @@ def estimate_missing_mma_loads(activities: list[dict[str, Any]], today: date) ->
             f"{rate:.2f} load/min (median of past MMA sessions) x {minutes:.0f} min."
         )
         description = "\n".join(p for p in (a.get("description"), note) if p)
-        stored = intervals_put_activity(a["id"], {"icu_training_load": load, "description": description})
+        # intervals.icu re-derives name and type when an activity is saved (an MMA session came back as
+        # "Morning Workout" / Workout), so send them unchanged to keep what Garmin recorded.
+        fields = {"icu_training_load": load, "description": description, "name": a.get("name"), "type": a.get("type")}
+        stored = intervals_put_activity(a["id"], {k: v for k, v in fields.items() if v is not None})
         if stored.get("icu_training_load") == load:
             a.update(icu_training_load=load, description=description)
             done.append(f"{a.get('start_date_local', '')[:10]} {a.get('name')}: load {load}")
