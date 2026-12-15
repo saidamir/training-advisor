@@ -955,8 +955,10 @@ def main() -> None:
         ]
     data = fetch_training_data()
     warnings: list[str] = []
+    # Off: since 2026-12-05 every load write gets HTTP 500 from intervals.icu and its fitness curve has
+    # stopped counting new loads; don't add writes until that is resolved. Set WRITE_MMA_LOADS=1 to re-enable.
     try:
-        estimated = estimate_missing_mma_loads(data["activities_last_28_days"] or [], date.fromisoformat(data["generated_on"]))
+        estimated = [] if os.getenv("WRITE_MMA_LOADS") != "1" else estimate_missing_mma_loads(data["activities_last_28_days"] or [], date.fromisoformat(data["generated_on"]))
         if estimated:
             print("Estimated MMA loads: " + "; ".join(estimated), file=sys.stderr)
     except requests.RequestException as exc:  # an estimate is a nice-to-have; the report must still go out
