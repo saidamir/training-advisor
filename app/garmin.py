@@ -135,3 +135,33 @@ def fetch_garmin_daily(start: date, end: date) -> tuple[dict[str, dict[str, Any]
     # Drop empty values so they don't overwrite intervals.icu data with nothing.
     clean = {d: {k: v for k, v in row.items() if v is not None} for d, row in days.items()}
     return clean, extras
+
+
+def fetch_garmin_activities(start: date, end: date) -> list[dict[str, Any]]:
+    """Garmin's own activity list, reshaped like intervals.icu activities (local start time, seconds, metres)."""
+    out: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = garmin_get(
+            "/activitylist-service/activities/search/activities",
+            {"startDate": start.isoformat(), "endDate": end.isoformat(), "start": offset, "limit": 100},
+        )
+        page = [a for a in page or [] if isinstance(a, dict)]
+        for a in page:
+            started = str(a.get("startTimeLocal") or "")
+            if not started:
+                continue
+            sport = a.get("activityType") if isinstance(a.get("activityType"), dict) else {}
+            out.append({
+                "id": f"garmin:{a.get('activityId')}",
+                "start_date_local": started.replace(" ", "T"),
+                "name": a.get("activityName"),
+                "type": f"{sport.get('typeKey') or 'unknown'} (Garmin)",
+                "moving_time": round(a.get("movingDuration") or a.get("duration") or 0),
+                "distance": a.get("distance"),
+                "average_heartrate": a.get("averageHR"),
+                "max_heartrate": a.get("maxHR"),
+            })
+        if len(page) < 100:
+            return out
+        offset += len(page)

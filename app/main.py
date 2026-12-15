@@ -16,7 +16,7 @@ from icalendar import Calendar
 import anthropic
 from anthropic import Anthropic
 
-from app.garmin import fetch_garmin_daily
+from app.garmin import fetch_garmin_activities, fetch_garmin_daily
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_PATH = ROOT / "config" / "profile.json"
@@ -204,16 +204,50 @@ def estimate_missing_mma_loads(activities: list[dict[str, Any]], today: date) ->
     return done
 
 
+def is_placeholder(activity: dict[str, Any]) -> bool:
+    """intervals.icu can't read Strava's data, so Strava uploads show up with no type and no duration."""
+    return not activity.get("type") and not activity.get("moving_time")
+
+
+def merge_garmin_activities(intervals_acts: list[dict[str, Any]], garmin_acts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add sessions that are in Garmin but never reached intervals.icu, and drop the empty Strava
+    placeholders they explain. An activity counts as the same session when it starts within 10 minutes.
+    """
+    def start(a: dict[str, Any]) -> datetime | None:
+        try:
+            return datetime.fromisoformat(str(a.get("start_date_local"))[:19])
+        except ValueError:
+            return None
+
+    def near(a: dict[str, Any], pool: list[dict[str, Any]]) -> bool:
+        ta = start(a)
+        return ta is not None and any(
+            (tb := start(b)) is not None and abs((ta - tb).total_seconds()) <= 600 for b in pool
+        )
+
+    real = [a for a in intervals_acts if not is_placeholder(a)]
+    missing = [dict(g, only_in_garmin=True) for g in garmin_acts if not near(g, real)]
+    kept_placeholders = [p for p in intervals_acts if is_placeholder(p) and not near(p, real + missing)]
+    merged = real + missing + kept_placeholders
+    return sorted(merged, key=lambda a: str(a.get("start_date_local")))
+
+
 def annotate_activity(activity: dict[str, Any]) -> dict[str, Any] | None:
     """Fix what Garmin -> intervals.icu gets wrong, and flag data the load can't be trusted on.
 
     Garmin's "Mixed Martial Arts" profile arrives typed as Walk (or Workout/Other); sessions where
     the wrist sensor lost the pulse have almost no load; a watch left running inflates duration.
-    Returns None for empty placeholder entries (no type, no duration).
+    Empty placeholders (no type, no duration) are kept as a marker that a session happened.
     """
-    if not activity.get("type") and not activity.get("moving_time"):
-        return None
     activity = dict(activity)
+    only_in_garmin = activity.pop("only_in_garmin", False)
+    if is_placeholder(activity):
+        activity["type"] = "unknown"
+        activity["data_issue"] = (
+            "a session was recorded at this time (a Strava upload) but its details never reached intervals.icu "
+            "or Garmin's list: it was not a rest day, and its load is missing from fitness/fatigue"
+        )
+        return activity
     minutes = (activity.get("moving_time") or 0) / 60
     avg_hr, max_hr = activity.get("average_heartrate"), activity.get("max_heartrate")
     is_mma = bool(MMA_NAME.search(str(activity.get("name") or "")))
@@ -224,10 +258,15 @@ def annotate_activity(activity: dict[str, Any]) -> dict[str, Any] | None:
         issues.append("no heart rate recorded; its load is an estimate (see the description), not measured")
     elif minutes >= 40 and hr_missing(activity) and (is_mma or activity.get("type") not in ENDURANCE_TYPES):
         issues.append("heart rate barely recorded, so the load is far too low; treat it as a full session")
-    if minutes >= 40 and not issues and avg_hr and not activity.get("icu_training_load"):
+    if minutes >= 40 and not issues and not only_in_garmin and avg_hr and not activity.get("icu_training_load"):
         issues.append("intervals.icu computed no load although heart rate was recorded; estimate it from the HR")
     if minutes >= 150 and avg_hr is not None and avg_hr < 85 and (is_mma or activity.get("type") not in ENDURANCE_TYPES):
         issues.append("very long with a resting-level heart rate: the watch was probably left running")
+    if only_in_garmin:
+        issues.append(
+            "only in Garmin: it never synced to intervals.icu, so its load is missing from fitness/fatigue; "
+            "count it as real training"
+        )
     if issues:
         activity["data_issue"] = "; ".join(issues)
     return activity
@@ -927,6 +966,9 @@ def main() -> None:
         today = date.fromisoformat(data["generated_on"])
         garmin_days, data["garmin"] = fetch_garmin_daily(today - timedelta(days=WELLNESS_HISTORY_DAYS), today)
         data["wellness_history"] = merge_garmin_into_wellness(data["wellness_history"] or [], garmin_days)
+        data["activities_last_28_days"] = merge_garmin_activities(
+            data["activities_last_28_days"] or [], fetch_garmin_activities(today - timedelta(days=28), today)
+        )
     except Exception as exc:  # noqa: BLE001 - Garmin is an extra source; the report must still go out
         print(f"Garmin unavailable; using intervals.icu wellness only: {exc}", file=sys.stderr)
         warnings.append(f"\u26A0\uFE0F Garmin недоступен ({describe_failure(exc)}), данные из intervals.icu.")
