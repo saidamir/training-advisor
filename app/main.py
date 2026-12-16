@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import html
 import json
+import math
 import re
 import os
 import sys
@@ -105,14 +106,15 @@ def load_profile() -> dict[str, Any]:
 
 def fetch_training_data() -> dict[str, Any]:
     today = date.today()
-    start = today - timedelta(days=28)
-    oldest = start.isoformat()
     newest = today.isoformat()
 
-    activities = intervals_get(
+    # The full history feeds the bot's own fitness/fatigue calculation; the model sees the last 28 days.
+    activity_history = intervals_get(
         "activities",
-        {"oldest": oldest, "newest": newest},
+        {"oldest": (today - timedelta(days=WELLNESS_HISTORY_DAYS)).isoformat(), "newest": newest},
     )
+    recent_cutoff = (today - timedelta(days=28)).isoformat()
+    activities = [a for a in activity_history if str(a.get("start_date_local", "")) >= recent_cutoff]
     wellness: list[dict[str, Any]] = []
     try:
         wellness = intervals_get(
@@ -135,9 +137,79 @@ def fetch_training_data() -> dict[str, Any]:
     return {
         "generated_on": today.isoformat(),
         "activities_last_28_days": activities,
+        "activity_history": activity_history,
         "wellness_history": wellness,
         "upcoming_events": events,
     }
+
+
+# Thresholds for estimating a load from heart rate when an activity has none (lab test, Dec 2026).
+LTHR_BY_SPORT = {"ride": 150, "run": 155}
+DEFAULT_LTHR = 159
+
+
+RESTING_HR = 48  # the athlete's usual resting HR (Garmin, Nov-Dec 2026)
+
+
+def activity_load(activity: dict[str, Any]) -> float:
+    """intervals.icu's load, or an estimate for sessions it has no load for (e.g. only in Garmin).
+
+    MMA: the athlete's median load per minute, at most 2 h counted. Anything else with heart rate:
+    hrTSS on heart-rate reserve, hours x ((avg HR - rest) / (LTHR - rest))^2 x 100, so time at
+    near-resting HR adds almost nothing. A recording that looks left running (2.5 h+ at an average
+    below 85 bpm) counts as one hour.
+    """
+    load = activity.get("icu_training_load")
+    if load:
+        return float(load)
+    minutes = (activity.get("moving_time") or 0) / 60
+    if minutes <= 0:
+        return 0.0
+    avg_hr = activity.get("average_heartrate")
+    if minutes >= 150 and avg_hr is not None and avg_hr < 85:
+        minutes = 60
+    if MMA_NAME.search(str(activity.get("name") or "")):
+        return DEFAULT_MMA_LOAD_PER_MIN * min(minutes, 120)
+    if not avg_hr:
+        return 0.0
+    sport = str(activity.get("type") or "").lower()
+    lthr = next((v for k, v in LTHR_BY_SPORT.items() if k in sport), DEFAULT_LTHR)
+    intensity = max(0.0, (avg_hr - RESTING_HR) / (lthr - RESTING_HR))
+    return minutes / 60 * intensity**2 * 100
+
+
+def compute_fitness(wellness: list[dict[str, Any]], activities: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Recompute fitness (CTL, 42-day) and fatigue (ATL, 7-day) from the activities' daily loads.
+
+    intervals.icu's own curve stopped counting load on 2026-12-05. The calculation starts from
+    intervals.icu's values on the first day of the history, when they were still right; that seed's
+    influence fades to ~10% over 90 days. Writes ctl, atl, rampRate and ctlLoad into the wellness rows.
+    """
+    rows = {str(r.get("id", ""))[:10]: r for r in wellness if isinstance(r, dict) and r.get("id")}
+    seeded = sorted(d for d, r in rows.items() if r.get("ctl") is not None and r.get("atl") is not None)
+    if not seeded:
+        return wellness
+    loads: dict[str, float] = {}
+    for a in activities:
+        day = str(a.get("start_date_local", ""))[:10]
+        loads[day] = loads.get(day, 0.0) + activity_load(a)
+    k_ctl, k_atl = 1 - math.exp(-1 / 42), 1 - math.exp(-1 / 7)
+    start = date.fromisoformat(seeded[0])
+    ctl, atl = float(rows[seeded[0]]["ctl"]), float(rows[seeded[0]]["atl"])
+    history: list[float] = []
+    day = start
+    while day <= today:
+        key = day.isoformat()
+        if day > start:
+            load = loads.get(key, 0.0)
+            ctl += (load - ctl) * k_ctl
+            atl += (load - atl) * k_atl
+        history.append(ctl)
+        row = rows.setdefault(key, {"id": key})
+        row.update(ctl=round(ctl, 2), atl=round(atl, 2), ctlLoad=round(loads.get(key, 0.0)),
+                   rampRate=round(ctl - history[-8], 2) if len(history) > 7 else None)
+        day += timedelta(days=1)
+    return sorted(rows.values(), key=lambda r: str(r["id"]))
 
 
 MMA_NAME = re.compile(r"martial|\bmma\b|grappling|bjj|jiu|wrestl|boxing|kickbox|sparring", re.IGNORECASE)
@@ -227,6 +299,12 @@ def merge_garmin_activities(intervals_acts: list[dict[str, Any]], garmin_acts: l
 
     real = [a for a in intervals_acts if not is_placeholder(a)]
     missing = [dict(g, only_in_garmin=True) for g in garmin_acts if not near(g, real)]
+    # Counts and start times only: the Actions log is public, so no health values here.
+    print(
+        f"Garmin activities: {len(garmin_acts)}, matched in intervals.icu: {len(garmin_acts) - len(missing)}, "
+        f"added as Garmin-only: {[str(g.get('start_date_local'))[:16] for g in missing]}",
+        file=sys.stderr,
+    )
     kept_placeholders = [p for p in intervals_acts if is_placeholder(p) and not near(p, real + missing)]
     merged = real + missing + kept_placeholders
     return sorted(merged, key=lambda a: str(a.get("start_date_local")))
@@ -587,6 +665,8 @@ GLOSSARY = (
     "- HRV, RHR and sleep come straight from Garmin; fitness, fatigue and form from intervals.icu.\n"
     "- BodyBat: Garmin Body Battery, the highest charge of the day (0-100), higher is better.\n"
     "- Stress: Garmin's average stress for the day (0-100), lower is better.\n"
+    "- Fitness, Fatigue and Form are computed by the bot from every session's load (including sessions only in "
+    "Garmin), because intervals.icu's own curve stopped updating on 5 Dec.\n"
     "- Fitness (CTL): your training load averaged over about 6 weeks. It is long-term fitness and should rise slowly.\n"
     "- Fatigue (ATL): your training load averaged over about 1 week. It is short-term tiredness.\n"
     "- Form (CTL-ATL): fitness minus fatigue. Above +5 means fresh, -10 to +5 is normal, -10 to -30 is "
@@ -987,6 +1067,12 @@ def main() -> None:
         print(f"Garmin unavailable; using intervals.icu wellness only: {exc}", file=sys.stderr)
         warnings.append(f"\u26A0\uFE0F Garmin недоступен ({describe_failure(exc)}), данные из intervals.icu.")
     data["wellness_history"] = merge_checkins_into_wellness(data["wellness_history"] or [], log)
+    recent_cutoff = (date.fromisoformat(data["generated_on"]) - timedelta(days=28)).isoformat()
+    all_activities = [a for a in data.get("activity_history") or [] if str(a.get("start_date_local", "")) < recent_cutoff]
+    all_activities += data["activities_last_28_days"] or []  # includes sessions only in Garmin
+    data["wellness_history"] = compute_fitness(
+        data["wellness_history"] or [], all_activities, date.fromisoformat(data["generated_on"])
+    )
     condition = summarize_condition(data["wellness_history"])
     add_status(condition)
     report = generate_report(profile, data, condition, local_now, checkins)
