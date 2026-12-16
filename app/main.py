@@ -289,6 +289,12 @@ def merge_garmin_activities(intervals_acts: list[dict[str, Any]], garmin_acts: l
 
     real = [a for a in intervals_acts if not is_placeholder(a)]
     missing = [dict(g, only_in_garmin=True) for g in garmin_acts if not near(g, real)]
+    # Counts and start times only: the Actions log is public, so no health values here.
+    print(
+        f"Garmin activities: {len(garmin_acts)}, matched in intervals.icu: {len(garmin_acts) - len(missing)}, "
+        f"added as Garmin-only: {[str(g.get('start_date_local'))[:16] for g in missing]}",
+        file=sys.stderr,
+    )
     kept_placeholders = [p for p in intervals_acts if is_placeholder(p) and not near(p, real + missing)]
     merged = real + missing + kept_placeholders
     return sorted(merged, key=lambda a: str(a.get("start_date_local")))
