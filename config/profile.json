@@ -42,5 +42,30 @@
     "label": "Tashkent (city average)",
     "lat": 41.2995,
     "lon": 69.2401
+  },
+  "current_block": {
+    "until": "2026-12-27",
+    "focus": "BJJ competition on Sun 27 Dec 2026. Until then BJJ comes first; triathlon is only easy aerobic support (easy bike, technical swim). No threshold or VO2max bike/run sessions.",
+    "weigh_in": "85 kg category, weigh-in without gi on Sat 26 Dec, 14:00-17:00. Currently ~84 kg: keep morning weight around 83.5 kg by 24 Dec, no water cutting; rehydrate and eat well after weigh-in.",
+    "regular_bjj": "Group classes Mon, Wed, Fri at 18:00. Friday is the key session with competitive partners.",
+    "week_14_20_dec": {
+      "Mon": "BJJ group class 18:00, moderate (RPE 5-6): technique and controlled positional sparring",
+      "Tue": "Private coaching, moderate: wrestling, SLX, outside ashi, leg-lock defence, technical emphasis (move to Thu if Monday left him exhausted)",
+      "Wed": "BJJ group class 18:00, moderate (RPE 5-6): guard passing, positional work, transitions",
+      "Thu": "Easy indoor bike 35-40 min at 110-140 W, no intervals, plus mobility",
+      "Fri": "Competition class 18:00, hard (RPE 7-8): competitive rounds, the key session",
+      "Sat": "Easy technical swim 20-30 min (skip if Friday was exhausting)",
+      "Sun": "Rest: walking and gentle mobility"
+    },
+    "week_21_27_dec": {
+      "Mon 21": "BJJ 18:00 technical, light",
+      "Tue 22": "Rest or easy swim",
+      "Wed 23": "BJJ 18:00 sharpening, short",
+      "Thu 24": "Rest and mobility",
+      "Fri 25": "Optional 20-30 min very light drilling, no live sparring (skip if Wednesday felt sharp)",
+      "Sat 26": "Weigh-in 14:00-17:00; then rehydrate and eat",
+      "Sun 27": "Competition"
+    },
+    "rules": "Don't add extra BJJ sessions. Check the tournament's leg-lock rules before drilling heel hooks."
   }
 }

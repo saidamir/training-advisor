@@ -777,6 +777,14 @@ def fetch_air_quality(profile: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def active_profile(profile: dict[str, Any], today: date) -> dict[str, Any]:
+    """Drop a current_block whose 'until' date has passed, so an old plan never steers today's advice."""
+    block = profile.get("current_block")
+    if isinstance(block, dict) and str(block.get("until", "")) < today.isoformat():
+        return {k: v for k, v in profile.items() if k != "current_block"}
+    return profile
+
+
 def generate_report(
     profile: dict[str, Any],
     data: dict[str, Any],
@@ -797,6 +805,10 @@ def generate_report(
         "(see athlete_profile.level): an intermediate athlete, not a beginner, so plan real training, while "
         "keeping them out of overtraining. Use only the supplied profile and data. Do not diagnose or invent "
         "missing metrics. Clearly state when data is missing. "
+        "athlete_profile.current_block, when present, is the athlete's current plan and OVERRIDES the "
+        "triathlon principles below until its 'until' date: recommend the session it lists for today (by date or "
+        "weekday), adjusted only for recovery or illness; don't add sessions or intensity it doesn't list, and "
+        "keep any bike/run/swim easy as it says. Near a weigh-in, briefly remind about the weight target. "
         "Training principles: keep about 80% of weekly time in Z1-Z2 and make the rest purposeful quality. "
         "Aim for 2 quality sessions a week (3 at most) plus one long session, never hard on two days in a row, "
         "and weekly volume around weekly_training_hours_target. Use the last 7 days of activities (zone times, "
@@ -873,7 +885,7 @@ def generate_report(
         "athlete_checkins": checkins,
         "coach_plan_trainingpeaks": coach_plan,
         "air_quality_iqair": air_quality,
-        "athlete_profile": profile,
+        "athlete_profile": active_profile(profile, local_now.date()),
         "condition_summary": condition,
         "garmin_extras": data.get("garmin") or None,
         "training_data": compact_data(data),
