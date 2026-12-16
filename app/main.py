@@ -148,24 +148,34 @@ LTHR_BY_SPORT = {"ride": 150, "run": 155}
 DEFAULT_LTHR = 159
 
 
+RESTING_HR = 48  # the athlete's usual resting HR (Garmin, Nov-Dec 2026)
+
+
 def activity_load(activity: dict[str, Any]) -> float:
-    """intervals.icu's load, or an estimate for sessions it has no load for (e.g. only in Garmin):
-    MMA by the athlete's median load per minute, anything else with heart rate as hrTSS
-    (hours x (avg HR / LTHR)^2 x 100)."""
+    """intervals.icu's load, or an estimate for sessions it has no load for (e.g. only in Garmin).
+
+    MMA: the athlete's median load per minute, at most 2 h counted. Anything else with heart rate:
+    hrTSS on heart-rate reserve, hours x ((avg HR - rest) / (LTHR - rest))^2 x 100, so time at
+    near-resting HR adds almost nothing. A recording that looks left running (2.5 h+ at an average
+    below 85 bpm) counts as one hour.
+    """
     load = activity.get("icu_training_load")
     if load:
         return float(load)
     minutes = (activity.get("moving_time") or 0) / 60
     if minutes <= 0:
         return 0.0
-    if MMA_NAME.search(str(activity.get("name") or "")):
-        return DEFAULT_MMA_LOAD_PER_MIN * minutes
     avg_hr = activity.get("average_heartrate")
+    if minutes >= 150 and avg_hr is not None and avg_hr < 85:
+        minutes = 60
+    if MMA_NAME.search(str(activity.get("name") or "")):
+        return DEFAULT_MMA_LOAD_PER_MIN * min(minutes, 120)
     if not avg_hr:
         return 0.0
     sport = str(activity.get("type") or "").lower()
     lthr = next((v for k, v in LTHR_BY_SPORT.items() if k in sport), DEFAULT_LTHR)
-    return minutes / 60 * (avg_hr / lthr) ** 2 * 100
+    intensity = max(0.0, (avg_hr - RESTING_HR) / (lthr - RESTING_HR))
+    return minutes / 60 * intensity**2 * 100
 
 
 def compute_fitness(wellness: list[dict[str, Any]], activities: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
