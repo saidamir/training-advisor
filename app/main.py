@@ -148,6 +148,7 @@ LTHR_BY_SPORT = {"ride": 150, "run": 155}
 DEFAULT_LTHR = 159
 
 
+MMA_HR_LOAD_FACTOR = 0.72
 RESTING_HR = 48  # the athlete's usual resting HR (Garmin, Nov-Dec 2026)
 
 
@@ -168,14 +169,18 @@ def activity_load(activity: dict[str, Any]) -> float:
     avg_hr = activity.get("average_heartrate")
     if minutes >= 150 and avg_hr is not None and avg_hr < 85:
         minutes = 60
-    if MMA_NAME.search(str(activity.get("name") or "")):
+    is_mma = bool(MMA_NAME.search(str(activity.get("name") or "")))
+    hr_ok = avg_hr and (activity.get("max_heartrate") or 0) >= 100
+    if is_mma and not hr_ok:
         return DEFAULT_MMA_LOAD_PER_MIN * min(minutes, 120)
     if not avg_hr:
         return 0.0
     sport = str(activity.get("type") or "").lower()
     lthr = next((v for k, v in LTHR_BY_SPORT.items() if k in sport), DEFAULT_LTHR)
     intensity = max(0.0, (avg_hr - RESTING_HR) / (lthr - RESTING_HR))
-    return minutes / 60 * intensity**2 * 100
+    load = min(minutes, 120 if is_mma else minutes) / 60 * intensity**2 * 100
+    # intervals.icu scored the athlete's past MMA sessions at a median 0.72 of this formula.
+    return load * MMA_HR_LOAD_FACTOR if is_mma else load
 
 
 def compute_fitness(wellness: list[dict[str, Any]], activities: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
@@ -948,6 +953,8 @@ def generate_report(
         "highest charge) and stress (daily average, lower is better) are Garmin-only. garmin_extras.hrv_status is "
         "Garmin's own HRV verdict against the athlete's baseline (BALANCED, UNBALANCED, LOW): weigh it with the "
         "7/30-day comparison. garmin_extras.vo2max is Garmin's current VO2max estimate per sport. "
+        "Heart rate understates grappling (isometric, strength-heavy work), so when a check-in says an MMA/BJJ "
+        "session was hard, treat its stress as higher than its load shows. "
         "MMA sessions (type starting with MMA) are hard mixed sessions: count them as training stress, usually "
         "a quality or at least moderate day, not as easy walking, and avoid stacking a hard session on the day "
         "after one. An activity's data_issue means its recorded load can't be trusted: say so briefly, and "
