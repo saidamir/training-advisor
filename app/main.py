@@ -323,7 +323,7 @@ def annotate_activity(activity: dict[str, Any]) -> dict[str, Any] | None:
         activity["type"] = "unknown"
         activity["data_issue"] = (
             "a session was recorded at this time (a Strava upload) but its details never reached intervals.icu "
-            "or Garmin's list: it was not a rest day, and its load is missing from fitness/fatigue"
+            "or Garmin's list: it was not a rest day, and only this session's load is missing from fitness/fatigue"
         )
         return activity
     minutes = (activity.get("moving_time") or 0) / 60
@@ -342,8 +342,8 @@ def annotate_activity(activity: dict[str, Any]) -> dict[str, Any] | None:
         issues.append("very long with a resting-level heart rate: the watch was probably left running")
     if only_in_garmin:
         issues.append(
-            "only in Garmin: it never synced to intervals.icu, so its load is missing from fitness/fatigue; "
-            "count it as real training"
+            "only in Garmin: it never synced to intervals.icu; the bot estimated its load and it IS included in "
+            "condition_summary's fitness/fatigue, so don't say fatigue is understated because of it"
         )
     if issues:
         activity["data_issue"] = "; ".join(issues)
