@@ -7,8 +7,10 @@ Only ids, start times and HTTP statuses are printed: the repository's Actions lo
 """
 from __future__ import annotations
 
+import io
 import os
 import sys
+import zipfile
 from datetime import date, timedelta
 
 import requests
@@ -38,13 +40,19 @@ def main() -> None:
         if file.status_code != 200:
             print(f"{g['start_date_local'][:16]} garmin {garmin_id}: download HTTP {file.status_code}")
             continue
+        name, content = f"garmin_{garmin_id}.zip", file.content
+        if content[:2] == b"PK":  # Garmin wraps the original in a ZIP; send the FIT itself
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                fit = next((n for n in archive.namelist() if n.lower().endswith(".fit")), None)
+                if fit:
+                    name, content = os.path.basename(fit), archive.read(fit)
         upload = requests.post(
             f"{INTERVALS_BASE}/athlete/{athlete}/activities",
             auth=auth,
-            files={"file": (f"garmin_{garmin_id}.zip", file.content, "application/zip")},
+            files={"file": (name, content, "application/octet-stream")},
             timeout=120,
         )
-        print(f"{g['start_date_local'][:16]} garmin {garmin_id}: upload HTTP {upload.status_code} {upload.text[:120]}")
+        print(f"{g['start_date_local'][:16]} garmin {garmin_id}: sent {name} ({len(content)} bytes), upload HTTP {upload.status_code} {upload.text[:120]}")
     if not missing:
         print("nothing to transfer: intervals.icu already has every Garmin session on these dates")
 
