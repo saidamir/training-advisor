@@ -11,6 +11,10 @@ on:
         description: 'Check-in message timestamp (Unix)'
         required: false
         type: string
+      transfer_dates:
+        description: 'Copy Garmin recordings on these dates into intervals.icu instead of a report, e.g. "2026-12-09 2026-12-14"'
+        required: false
+        type: string
       hr_window:
         description: 'Send all-day HR for a race window to Telegram instead of a report, e.g. "2026-12-13 12:59:57 swim=8:34 bike=17:33"'
         required: false
@@ -49,8 +53,16 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           HR_WINDOW: ${{ inputs.hr_window }}
         run: python -m app.race_hr
+      - name: Copy Garmin recordings to intervals.icu
+        if: ${{ inputs.transfer_dates }}
+        env:
+          GARMIN_API_KEY: ${{ secrets.GARMIN_API_KEY }}
+          INTERVALS_API_KEY: ${{ secrets.INTERVALS_API_KEY }}
+          INTERVALS_ATHLETE_ID: ${{ secrets.INTERVALS_ATHLETE_ID }}
+          TRANSFER_DATES: ${{ inputs.transfer_dates }}
+        run: python -m app.garmin_to_intervals
       - name: Generate and send report
-        if: ${{ !inputs.hr_window }}
+        if: ${{ !inputs.hr_window && !inputs.transfer_dates }}
         env:
           INTERVALS_API_KEY: ${{ secrets.INTERVALS_API_KEY }}
           INTERVALS_ATHLETE_ID: ${{ secrets.INTERVALS_ATHLETE_ID }}
