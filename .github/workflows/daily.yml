@@ -15,6 +15,10 @@ on:
         description: 'Copy Garmin recordings on these dates into intervals.icu instead of a report, e.g. "2026-12-09 2026-12-14"'
         required: false
         type: string
+      sleep_months:
+        description: 'Send a monthly Garmin sleep summary for this many months to Telegram instead of a report'
+        required: false
+        type: string
       hr_window:
         description: 'Send all-day HR for a race window to Telegram instead of a report, e.g. "2026-12-13 12:59:57 swim=8:34 bike=17:33"'
         required: false
@@ -61,8 +65,16 @@ jobs:
           INTERVALS_ATHLETE_ID: ${{ secrets.INTERVALS_ATHLETE_ID }}
           TRANSFER_DATES: ${{ inputs.transfer_dates }}
         run: python -m app.garmin_to_intervals
+      - name: Send monthly sleep summary
+        if: ${{ inputs.sleep_months }}
+        env:
+          GARMIN_API_KEY: ${{ secrets.GARMIN_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SLEEP_MONTHS: ${{ inputs.sleep_months }}
+        run: python -m app.sleep_report
       - name: Generate and send report
-        if: ${{ !inputs.hr_window && !inputs.transfer_dates }}
+        if: ${{ !inputs.hr_window && !inputs.transfer_dates && !inputs.sleep_months }}
         env:
           INTERVALS_API_KEY: ${{ secrets.INTERVALS_API_KEY }}
           INTERVALS_ATHLETE_ID: ${{ secrets.INTERVALS_ATHLETE_ID }}
