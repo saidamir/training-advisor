@@ -152,6 +152,33 @@ MMA_HR_LOAD_FACTOR = 0.72
 RESTING_HR = 48  # the athlete's usual resting HR (Garmin, Nov-Dec 2026)
 
 
+# Set from this run's data: intervals.icu load / Garmin training load, median over sessions in both.
+GARMIN_LOAD_FACTOR: float | None = None
+
+
+def calibrate_garmin_load(intervals_acts: list[dict[str, Any]], garmin_acts: list[dict[str, Any]]) -> float | None:
+    """How intervals.icu's load relates to Garmin's own training load, from sessions both have."""
+    ratios = []
+    for g in garmin_acts:
+        if not g.get("garmin_training_load"):
+            continue
+        try:
+            tg = datetime.fromisoformat(g["start_date_local"][:19])
+        except ValueError:
+            continue
+        for a in intervals_acts:
+            load = a.get("icu_training_load")
+            if not load or not a.get("start_date_local"):
+                continue
+            if abs((datetime.fromisoformat(str(a["start_date_local"])[:19]) - tg).total_seconds()) <= 600:
+                ratios.append(load / g["garmin_training_load"])
+                break
+    if len(ratios) < 5:
+        return None
+    ratios.sort()
+    return ratios[len(ratios) // 2]
+
+
 def activity_load(activity: dict[str, Any]) -> float:
     """intervals.icu's load, or an estimate for sessions it has no load for (e.g. only in Garmin).
 
@@ -163,6 +190,8 @@ def activity_load(activity: dict[str, Any]) -> float:
     load = activity.get("icu_training_load")
     if load:
         return float(load)
+    if activity.get("garmin_training_load") and GARMIN_LOAD_FACTOR:
+        return float(activity["garmin_training_load"]) * GARMIN_LOAD_FACTOR
     minutes = (activity.get("moving_time") or 0) / 60
     if minutes <= 0:
         return 0.0
@@ -370,6 +399,7 @@ def compact_data(data: dict[str, Any]) -> dict[str, Any]:
         "icu_intensity", "moving_time", "distance", "average_heartrate",
         "max_heartrate", "average_watts", "icu_ftp", "icu_efficiency",
         "icu_power", "icu_hr_zone_times", "icu_zone_times", "data_issue", "description",
+        "garmin_training_load", "aerobic_training_effect", "anaerobic_training_effect", "training_effect_label",
     )
     wellness_fields = (
         "id", "date", "weight", "restingHR", "hrv", "hrvSDNN",
@@ -953,6 +983,8 @@ def generate_report(
         "highest charge) and stress (daily average, lower is better) are Garmin-only. garmin_extras.hrv_status is "
         "Garmin's own HRV verdict against the athlete's baseline (BALANCED, UNBALANCED, LOW): weigh it with the "
         "7/30-day comparison. garmin_extras.vo2max is Garmin's current VO2max estimate per sport. "
+        "For sessions taken from Garmin, aerobic/anaerobic_training_effect (0-5) are Garmin's intensity "
+        "scores; a high anaerobic effect (3+) means hard bursts that average heart rate hides. "
         "Heart rate understates grappling (isometric, strength-heavy work), so when a check-in says an MMA/BJJ "
         "session was hard, treat its stress as higher than its load shows. "
         "MMA sessions (type starting with MMA) are hard mixed sessions: count them as training stress, usually "
@@ -1067,9 +1099,11 @@ def main() -> None:
         today = date.fromisoformat(data["generated_on"])
         garmin_days, data["garmin"] = fetch_garmin_daily(today - timedelta(days=WELLNESS_HISTORY_DAYS), today)
         data["wellness_history"] = merge_garmin_into_wellness(data["wellness_history"] or [], garmin_days)
-        data["activities_last_28_days"] = merge_garmin_activities(
-            data["activities_last_28_days"] or [], fetch_garmin_activities(today - timedelta(days=28), today)
-        )
+        garmin_acts = fetch_garmin_activities(today - timedelta(days=28), today)
+        global GARMIN_LOAD_FACTOR
+        GARMIN_LOAD_FACTOR = calibrate_garmin_load(data["activities_last_28_days"] or [], garmin_acts)
+        print(f"Garmin load factor (intervals.icu / Garmin): {GARMIN_LOAD_FACTOR}", file=sys.stderr)
+        data["activities_last_28_days"] = merge_garmin_activities(data["activities_last_28_days"] or [], garmin_acts)
     except Exception as exc:  # noqa: BLE001 - Garmin is an extra source; the report must still go out
         print(f"Garmin unavailable; using intervals.icu wellness only: {exc}", file=sys.stderr)
         warnings.append(f"\u26A0\uFE0F Garmin недоступен ({describe_failure(exc)}), данные из intervals.icu.")
