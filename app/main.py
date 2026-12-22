@@ -1088,7 +1088,8 @@ def main() -> None:
         sections.append(format_recovery(condition, f"Recovery: {report['recovery_verdict']}"))
     sections += [format_report(report), html.escape(GLOSSARY)]
     message = "\n\n".join(sections)
-    print(message)
+    # The message itself goes only to Telegram: the repository's Actions log is public.
+    print(f"report: {len(message)} characters", file=sys.stderr)
     send_telegram(message)
 
 
