@@ -161,6 +161,11 @@ def fetch_garmin_activities(start: date, end: date) -> list[dict[str, Any]]:
                 "distance": a.get("distance"),
                 "average_heartrate": a.get("averageHR"),
                 "max_heartrate": a.get("maxHR"),
+                # Garmin's own scores; its load is on a different scale than intervals.icu's.
+                "garmin_training_load": a.get("activityTrainingLoad"),
+                "aerobic_training_effect": a.get("aerobicTrainingEffect"),
+                "anaerobic_training_effect": a.get("anaerobicTrainingEffect"),
+                "training_effect_label": a.get("trainingEffectLabel"),
             })
         if len(page) < 100:
             return out
